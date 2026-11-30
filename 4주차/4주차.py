@@ -280,6 +280,7 @@ SHARD_TILES = (
 SHARD_BONUS_SCORE = 250
 ROUND_CLEAR_BASE_SCORE = 100
 TIME_BONUS_PER_SEC = 5
+TIME_STOP_DURATION = 2.0
 SPRITE_FRAME_SIZE = 320
 SPRITE_ROWS = {
     "down": 3 * SPRITE_FRAME_SIZE,
@@ -1201,6 +1202,9 @@ class CellarRun:
         self.facing, self.frame = "down", 0
         self.velocity_x = self.velocity_y = 0.0
         self.elapsed = self.animation_time = 0.0
+        self.ghost_elapsed = 0.0
+        self.time_stop_remaining = 0.0
+        self.time_stop_charges = 1
         self.has_key = False
         self.has_shard = False
         self.recording = [self.sample(0.0)]
@@ -1238,30 +1242,48 @@ class CellarRun:
         self.begin_round(f"라운드 통과{bonus_msg}  분신이 경로를 반복합니다.")
         return "next"
 
+    @property
+    def time_stopped(self) -> bool:
+        return self.time_stop_remaining > 0.0
+
+    def activate_time_stop(self) -> bool:
+        if self.time_stop_charges <= 0 or self.time_stopped:
+            return False
+        self.time_stop_charges -= 1
+        self.time_stop_remaining = TIME_STOP_DURATION
+        self.notice = f"시간 정지 발동! {TIME_STOP_DURATION:.0f}초 동안 분신이 멈춥니다 (접촉은 여전히 위험!)"
+        self.notice_until = self.elapsed + TIME_STOP_DURATION + 0.4
+        self.events.append(("time_stop", self.x, self.y))
+        return True
+
     def update_ghosts(self) -> None:
         self.ghosts.clear()
-        clock = pressure_clock(self.elapsed)
+        clock = pressure_clock(self.ghost_elapsed)
         for routes, mirrored, start, interval in (
             (self.routes, False, FIRST_GHOST_DELAY, GHOST_INTERVAL),
             (self.mirror_routes, True, MIRROR_START, MIRROR_INTERVAL),
         ):
             for index, route in enumerate(routes):
                 spawn = start + index * interval
-                if self.elapsed < spawn:
+                if self.ghost_elapsed < spawn:
                     break
                 pose = replay_at(route, clock - pressure_clock(spawn))
                 if pose is not None:
-                    harmless = mirrored and self.elapsed < spawn + MIRROR_GRACE
+                    harmless = mirrored and self.ghost_elapsed < spawn + MIRROR_GRACE
                     self.ghosts.append(Ghost(pose, mirrored, harmless))
 
     def update(self, move_x: int, move_y: int, delta_time: float) -> str:
         self.events.clear()
         if delta_time <= 0.0:
             return "playing"
-        # 이동 속도에만 감속을 적용한다. 제한 시간과 분신은 계속 진행한다.
+        # 이동 속도에만 감속을 적용한다. 시간 정지 중에는 분신의 시계만 멈춘다.
         slowed_time = min(delta_time, max(0.0, self.slow_until - self.elapsed))
         move_time = delta_time - slowed_time * (1 - MONSTER_SLOW_SPEED)
         self.elapsed += delta_time
+        if self.time_stop_remaining > 0.0:
+            self.time_stop_remaining = max(0.0, self.time_stop_remaining - delta_time)
+        else:
+            self.ghost_elapsed += delta_time
 
         input_length = hypot(move_x, move_y)
         if input_length:
@@ -1341,7 +1363,8 @@ class CellarRun:
         shard_x, shard_y = tile_center(*self.shard_tile)
         if not self.has_shard and hypot(self.x - shard_x, self.y - shard_y) < 24:
             self.has_shard = True
-            self.notice = f"기억 조각 획득! 탈출 시 +{SHARD_BONUS_SCORE}점 (우회 경로도 분신에 기록됩니다)"
+            self.time_stop_charges += 1
+            self.notice = f"기억 조각 획득! 시간 정지 +1회 충전 & 탈출 시 +{SHARD_BONUS_SCORE}점!"
             self.notice_until = self.elapsed + 3.0
             self.events.append(("shard", shard_x, shard_y))
         door_x, door_y = tile_center(*GOAL_TILE)
@@ -1561,6 +1584,18 @@ class EffectsManager:
         self.trigger_flash((152, 220, 255), 52, 0.22)
         self.trigger_shake(4.0, 0.14)
 
+    def burst_time_stop(self, x: float, y: float) -> None:
+        for index in range(20):
+            angle = index * (2 * pi / 20)
+            speed = random.uniform(95, 240)
+            self.particles.append(
+                Particle(x, y, cos(angle) * speed, sin(angle) * speed,
+                         random.uniform(0.35, 0.62), random.uniform(4.0, 6.5), (124, 228, 255))
+            )
+        self.rings.append(ShockRing(x, y, 16, 220, 0.48, (124, 228, 255)))
+        self.rings.append(ShockRing(x, y, 10, 120, 0.34, (220, 246, 255)))
+        self.trigger_flash((112, 214, 248), 72, 0.32)
+
     def burst_round_clear(self, x: float, y: float) -> None:
         for index in range(26):
             angle = index * (2 * pi / 26) + random.uniform(-0.12, 0.12)
@@ -1665,7 +1700,7 @@ class EffectsManager:
 
 def draw_ghost_trails(run: CellarRun) -> None:
     """Draw subtle floor route threads, 1.2s ahead telegraph lines, and upcoming spawn rings."""
-    clock = pressure_clock(run.elapsed)
+    clock = pressure_clock(run.ghost_elapsed)
     for routes, mirrored, start, interval in (
         (run.routes, False, FIRST_GHOST_DELAY, GHOST_INTERVAL),
         (run.mirror_routes, True, MIRROR_START, MIRROR_INTERVAL),
@@ -1675,7 +1710,7 @@ def draw_ghost_trails(run: CellarRun) -> None:
             if not route:
                 continue
             spawn = start + index * interval
-            time_until_spawn = spawn - run.elapsed
+            time_until_spawn = spawn - run.ghost_elapsed
             # 스폰 2.5초 전부터 출발 위치에 수렴하는 예고 링을 표시한다.
             if 0.0 < time_until_spawn <= 2.5:
                 progress = 1.0 - time_until_spawn / 2.5
@@ -1705,7 +1740,7 @@ def draw_ghost_trails(run: CellarRun) -> None:
             if current is None:
                 continue
             prev_x, prev_y = current.x, current.y
-            harmless = mirrored and run.elapsed < spawn + MIRROR_GRACE
+            harmless = mirrored and run.ghost_elapsed < spawn + MIRROR_GRACE
             base_alpha = 70 if harmless else 145
             steps = 7
             for step_i in range(1, steps + 1):
@@ -1722,7 +1757,19 @@ def draw_ghost_trails(run: CellarRun) -> None:
 
 
 def draw_player_status_effects(run: CellarRun) -> None:
-    """Draw slow indicator, near-ghost danger warning, and unlocked exit door pulse."""
+    """Draw slow indicator, time-stop freeze veil, near-ghost danger warning, and exit pulse."""
+    # 시간 정지 발동 중 화면 전체 푸른 정지 테두리 & 멈춘 분신 얼음 링
+    if run.time_stopped:
+        pulse = 0.5 + 0.5 * sin(run.elapsed * 10.0)
+        fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, (78, 194, 232, 22))
+        edge_a = int(110 + 45 * pulse)
+        fill(0, 0, SCREEN_WIDTH, 8, (124, 228, 255, edge_a))
+        fill(0, SCREEN_HEIGHT - 8, SCREEN_WIDTH, 8, (124, 228, 255, edge_a))
+        fill(0, 0, 8, SCREEN_HEIGHT, (124, 228, 255, edge_a))
+        fill(SCREEN_WIDTH - 8, 0, 8, SCREEN_HEIGHT, (124, 228, 255, edge_a))
+        for ghost in run.ghosts:
+            draw_circle(ghost.pose.x, ghost.pose.y, 26, 148, 236, 255, 195)
+
     # 슬로우 상태일 때 발밑에 주황빛 감속 링 표시
     if run.elapsed < run.slow_until:
         pulse = 0.5 + 0.5 * sin(run.elapsed * 16.0)
@@ -1814,23 +1861,33 @@ def draw_run_hud(menu_font: Font, hint_font: Font, run: CellarRun) -> None:
         522, 865, shard_label,
         (146, 232, 255) if run.has_shard else (172, 194, 212),
     )
-    hint_font.draw(664, 865, f"점수 {run.score}", (246, 214, 132))
+    hint_font.draw(652, 865, f"점수 {run.score}", (246, 214, 132))
+    if run.time_stopped:
+        stop_label = f"정지 {run.time_stop_remaining:.1f}s"
+        stop_col = (128, 236, 255)
+    elif run.time_stop_charges > 0:
+        stop_label = f"정지[SPACE]×{run.time_stop_charges}"
+        stop_col = (144, 226, 238)
+    else:
+        stop_label = "정지 0"
+        stop_col = (126, 134, 146)
+    hint_font.draw(762, 865, stop_label, stop_col)
     mirrors = sum(ghost.mirrored for ghost in run.ghosts)
     originals = len(run.ghosts) - mirrors
     speed = 1.0
     if run.routes:
-        speed = GHOST_BASE_SPEED + PRESSURE_STEP * sum(run.elapsed >= step for step in PRESSURE_STEPS)
-    hint_font.draw(804, 865, f"SHADOWS {originals}", (139, 207, 212))
-    hint_font.draw(956, 865, f"SPEED x{speed:.1f}", (239, 184, 123) if speed > 1 else (224, 210, 187))
+        speed = GHOST_BASE_SPEED + PRESSURE_STEP * sum(run.ghost_elapsed >= step for step in PRESSURE_STEPS)
+    hint_font.draw(940, 865, f"분신 {originals}", (139, 207, 212))
+    hint_font.draw(1026, 865, f"x{speed:.1f}", (239, 184, 123) if speed > 1 else (224, 210, 187))
     if mirrors < len(run.mirror_routes):
-        until = max(0, int(MIRROR_START + mirrors * MIRROR_INTERVAL - run.elapsed + 0.999))
-        mirror_label = f"MIRRORS {mirrors}  NEXT {until:02d}s"
+        until = max(0, int(MIRROR_START + mirrors * MIRROR_INTERVAL - run.ghost_elapsed + 0.999))
+        mirror_label = f"미러 {mirrors} ({until:02d}s)"
     else:
-        mirror_label = f"MIRRORS {mirrors}"
-    hint_font.draw(1112, 865, mirror_label, (208, 147, 255))
+        mirror_label = f"미러 {mirrors}"
+    hint_font.draw(1110, 865, mirror_label, (208, 147, 255))
     slowed = run.elapsed < run.slow_until
-    monster_label = f"MOBS {len(run.monsters)}" + (" SLOW" if slowed else "")
-    hint_font.draw(1378, 865, monster_label, (246, 164, 96) if slowed else (224, 210, 187))
+    monster_label = f"몬스터 {len(run.monsters)}" + (" 감속" if slowed else "")
+    hint_font.draw(1345, 865, monster_label, (246, 164, 96) if slowed else (224, 210, 187))
     if run.notice and run.elapsed < run.notice_until:
         fill(260, 10, 1080, 45, (23, 20, 24, 232))
         draw_rectangle(260, 10, 1340, 55, 133, 106, 74, filled=False)
@@ -2963,6 +3020,9 @@ def main() -> None:
             elif kind == "shard":
                 sounds.play("key")
                 effects.burst_shard(ex, ey)
+            elif kind == "time_stop":
+                sounds.play("ui_confirm")
+                effects.burst_time_stop(ex, ey)
             elif kind == "key_shift":
                 sounds.play("ui_move")
                 effects.rings.append(ShockRing(ex, ey, 10, 68, 0.45, (255, 214, 108)))
@@ -3086,6 +3146,9 @@ def main() -> None:
                         else:
                             hub_whisper = "\"모든 기억 보석이 빛나고 있다! 중앙 시계가 나를 부르는 것 같다.\""
                         hub_whisper_until = hub_elapsed + 4.5
+                elif screen == "game" and event.key == SDLK_SPACE:
+                    if run.activate_time_stop():
+                        handle_run_events()
                 elif screen == "game" and event.key in (SDLK_RETURN, SDLK_KP_ENTER):
                     if run.near_test_door():
                         result = run.complete_round()
