@@ -1,4 +1,4 @@
-"""3번째 미니게임: 'Ⅲ. 멈춘 시계탑' — 5라운드 원형 시계판 아레나 & 시간 정지 액션."""
+"""3번째 미니게임: 'Ⅲ. 멈춘 시계탑' — 5라운드 원형 시계판 아레나 & 대피소·시간 정지 액션."""
 
 from __future__ import annotations
 
@@ -18,15 +18,16 @@ ARENA_RADIUS = 362.0
 CORE_RADIUS = 46.0
 
 PLAYER_RADIUS = 16.0
-PLAYER_SPEED = 248.0
-PLAYER_ACCEL = 980.0
-PLAYER_STOP_ACCEL = 1320.0
+PLAYER_SPEED = 268.0
+PLAYER_ACCEL = 1080.0
+PLAYER_STOP_ACCEL = 1420.0
 SPAWN_GRACE = 1.2
 GEAR_PICKUP_RADIUS = 28.0
-TIME_STOP_DURATION = 1.5
-TIME_STOP_COOLDOWN = 7.5
+SAFE_ALCOVE_RADIUS = 32.0
+TIME_STOP_DURATION = 1.6
+TIME_STOP_COOLDOWN = 6.2
 GEAR_COOLDOWN_REDUCTION = 1.5
-REVERSE_WARN_TIME = 1.1
+REVERSE_WARN_TIME = 1.2
 
 SPRITE_FRAME_SIZE = 320
 SPRITE_ROWS = {
@@ -68,121 +69,149 @@ class ClockStage:
     subtitle: str
     time_limit: float
     hands: tuple[HandSpec, ...]
-    gear_polar: tuple[tuple[float, float], ...]  # (반지름 비율 0..1, 각도 deg)
+    gear_polar: tuple[tuple[float, float], ...]   # (반지름 비율 0..1, 각도 deg)
+    safe_polar: tuple[tuple[float, float], ...]   # 시계 바늘을 피하는 안전 대피소 위치
     orbit_gears: tuple[OrbitGearSpec, ...] = ()
     wave_interval: float = 0.0   # 0이면 충격파 없음
-    wave_speed: float = 165.0
-    wave_gap_deg: float = 70.0
+    wave_speed: float = 148.0
+    wave_gap_deg: float = 76.0
     reverse_interval: float = 0.0  # 0이면 시간 역행 없음
 
 
 CLOCK_STAGES: tuple[ClockStage, ...] = (
     ClockStage(
         title="1라운드 · 깨어나는 초침",
-        subtitle="엇갈리는 두 바늘을 피해 태엽 3개를 모으고 중앙 코어로! (SPACE: 시간 정지)",
-        time_limit=22.0,
+        subtitle="초록 대피소에서 바늘을 피하며 태엽 3개를 모아 중앙 코어로! (SPACE: 시간 정지)",
+        time_limit=26.0,
         hands=(
-            HandSpec(ARENA_RADIUS - 14, -1.18, pi / 2, 10.0, (248, 122, 102)),
-            HandSpec(ARENA_RADIUS * 0.66, 0.58, -pi / 6, 12.0, (244, 198, 102)),
+            HandSpec(ARENA_RADIUS - 14, -0.78, pi / 2, 10.0, (248, 122, 102)),
+            HandSpec(ARENA_RADIUS * 0.60, 0.46, -pi / 6, 12.0, (244, 198, 102)),
         ),
         gear_polar=(
-            (0.76, 90.0),
-            (0.74, 210.0),
-            (0.76, 330.0),
+            (0.74, 90.0),
+            (0.72, 210.0),
+            (0.74, 330.0),
+        ),
+        safe_polar=(
+            (0.86, 45.0),
+            (0.86, 135.0),
+            (0.86, 225.0),
+            (0.86, 315.0),
         ),
     ),
     ClockStage(
         title="2라운드 · 엇갈리는 톱니",
-        subtitle="반대로 도는 양날 바늘과 공전 톱니를 피해 태엽 4개를 회수하세요!",
-        time_limit=24.0,
+        subtitle="대피소를 오가며 양날 바늘과 공전 톱니를 피해 태엽 4개를 회수하세요!",
+        time_limit=28.0,
         hands=(
-            HandSpec(ARENA_RADIUS - 14, -1.35, pi / 2, 10.0, (248, 114, 98)),
-            HandSpec(ARENA_RADIUS - 14, 0.88, -pi / 2 + 0.55, 10.0, (198, 134, 250)),
+            HandSpec(ARENA_RADIUS - 14, -0.88, pi / 2, 10.0, (248, 114, 98)),
+            HandSpec(ARENA_RADIUS - 14, 0.62, -pi / 2 + 0.55, 10.0, (198, 134, 250)),
         ),
         gear_polar=(
-            (0.78, 45.0),
-            (0.50, 135.0),
-            (0.78, 225.0),
-            (0.50, 315.0),
+            (0.76, 45.0),
+            (0.48, 135.0),
+            (0.76, 225.0),
+            (0.48, 315.0),
+        ),
+        safe_polar=(
+            (0.86, 0.0),
+            (0.86, 90.0),
+            (0.86, 180.0),
+            (0.86, 270.0),
         ),
         orbit_gears=(
-            OrbitGearSpec(0.56, 1.15, 0.0, 22.0),
-            OrbitGearSpec(0.80, -0.95, pi, 22.0),
+            OrbitGearSpec(0.54, 0.88, 0.0, 21.0),
+            OrbitGearSpec(0.70, -0.76, pi, 21.0),
         ),
     ),
     ClockStage(
         title="3라운드 · 시간의 파동",
-        subtitle="퍼지는 시간 파동의 초록 틈새로 빠져나가거나 SPACE로 정지해 돌파하세요!",
-        time_limit=26.0,
+        subtitle="대피소는 바늘만 막아줍니다! 파동은 초록 틈새나 SPACE 정지로 돌파하세요!",
+        time_limit=30.0,
         hands=(
-            HandSpec(ARENA_RADIUS - 14, -1.26, pi / 2, 10.0, (248, 114, 98)),
-            HandSpec(ARENA_RADIUS * 0.78, 0.96, pi / 6, 11.0, (246, 186, 96)),
+            HandSpec(ARENA_RADIUS - 14, -0.92, pi / 2, 10.0, (248, 114, 98)),
+            HandSpec(ARENA_RADIUS * 0.72, 0.72, pi / 6, 11.0, (246, 186, 96)),
         ),
         gear_polar=(
-            (0.82, 90.0),
-            (0.54, 180.0),
-            (0.82, 270.0),
-            (0.54, 0.0),
+            (0.78, 90.0),
+            (0.50, 180.0),
+            (0.78, 270.0),
+            (0.50, 0.0),
+        ),
+        safe_polar=(
+            (0.86, 30.0),
+            (0.86, 150.0),
+            (0.86, 270.0 + 45.0),
         ),
         orbit_gears=(
-            OrbitGearSpec(0.64, 1.12, pi / 4, 21.0),
-            OrbitGearSpec(0.64, 1.12, pi * 5 / 4, 21.0),
+            OrbitGearSpec(0.60, 0.86, pi / 4, 20.0),
+            OrbitGearSpec(0.60, 0.86, pi * 5 / 4, 20.0),
         ),
-        wave_interval=3.6,
-        wave_speed=165.0,
-        wave_gap_deg=72.0,
+        wave_interval=4.0,
+        wave_speed=148.0,
+        wave_gap_deg=76.0,
     ),
     ClockStage(
         title="4라운드 · 역행하는 시계",
-        subtitle="경고 후 회전 방향이 뒤집힙니다! 바늘 뒤를 바짝 붙어 걷지 마세요!",
-        time_limit=27.0,
+        subtitle="예고 후 회전 방향이 뒤집힙니다! 대피소에서 타이밍을 보고 움직이세요!",
+        time_limit=32.0,
         hands=(
-            HandSpec(ARENA_RADIUS - 14, -1.42, pi / 2, 10.0, (250, 108, 96)),
-            HandSpec(ARENA_RADIUS - 14, 0.96, -pi / 6, 10.0, (198, 134, 250)),
-            HandSpec(ARENA_RADIUS * 0.56, -1.85, pi * 7 / 6, 11.0, (248, 202, 104)),
+            HandSpec(ARENA_RADIUS - 14, -1.00, pi / 2, 10.0, (250, 108, 96)),
+            HandSpec(ARENA_RADIUS - 14, 0.74, -pi / 6, 10.0, (198, 134, 250)),
+            HandSpec(ARENA_RADIUS * 0.52, -1.32, pi * 7 / 6, 11.0, (248, 202, 104)),
         ),
         gear_polar=(
-            (0.82, 18.0),
-            (0.52, 90.0),
-            (0.82, 162.0),
-            (0.82, 234.0),
-            (0.54, 306.0),
+            (0.76, 18.0),
+            (0.48, 90.0),
+            (0.76, 162.0),
+            (0.76, 234.0),
+            (0.50, 306.0),
+        ),
+        safe_polar=(
+            (0.86, 60.0),
+            (0.86, 195.0),
+            (0.86, 330.0),
         ),
         orbit_gears=(
-            OrbitGearSpec(0.78, 1.25, pi / 3, 21.0),
-            OrbitGearSpec(0.78, 1.25, pi * 4 / 3, 21.0),
+            OrbitGearSpec(0.68, 0.96, pi / 3, 20.0),
+            OrbitGearSpec(0.68, 0.96, pi * 4 / 3, 20.0),
         ),
-        wave_interval=4.5,
-        wave_speed=172.0,
-        wave_gap_deg=68.0,
-        reverse_interval=5.8,
+        wave_interval=4.8,
+        wave_speed=155.0,
+        wave_gap_deg=72.0,
+        reverse_interval=6.2,
     ),
     ClockStage(
         title="5라운드 · 멈춘 시간의 심장",
-        subtitle="최종 시련! 3개의 바늘·공전 톱니·파동·시간 역행을 뚫고 태엽 6개를 모으세요!",
-        time_limit=30.0,
+        subtitle="최종 시련! 대피소와 시간 정지를 조합해 모든 기믹을 뚫고 태엽 6개를 모으세요!",
+        time_limit=35.0,
         hands=(
-            HandSpec(ARENA_RADIUS - 14, -1.56, pi / 2, 10.0, (252, 104, 96)),
-            HandSpec(ARENA_RADIUS - 14, 1.12, -pi / 4, 10.0, (204, 132, 255)),
-            HandSpec(ARENA_RADIUS * 0.74, -2.02, pi * 5 / 4, 10.0, (124, 228, 246)),
+            HandSpec(ARENA_RADIUS - 14, -1.10, pi / 2, 10.0, (252, 104, 96)),
+            HandSpec(ARENA_RADIUS - 14, 0.82, -pi / 4, 10.0, (204, 132, 255)),
+            HandSpec(ARENA_RADIUS * 0.66, -1.45, pi * 5 / 4, 10.0, (124, 228, 246)),
         ),
         gear_polar=(
-            (0.84, 30.0),
-            (0.52, 90.0),
-            (0.84, 150.0),
-            (0.52, 210.0),
-            (0.84, 270.0),
-            (0.52, 330.0),
+            (0.76, 30.0),
+            (0.48, 90.0),
+            (0.76, 150.0),
+            (0.48, 210.0),
+            (0.76, 270.0),
+            (0.48, 330.0),
+        ),
+        safe_polar=(
+            (0.86, 0.0),
+            (0.86, 120.0),
+            (0.86, 240.0),
         ),
         orbit_gears=(
-            OrbitGearSpec(0.48, 1.35, pi / 6, 20.0),
-            OrbitGearSpec(0.82, -1.18, pi / 2, 21.0),
-            OrbitGearSpec(0.82, -1.18, -pi / 2, 21.0),
+            OrbitGearSpec(0.46, 1.05, pi / 6, 19.0),
+            OrbitGearSpec(0.68, -0.92, pi / 2, 20.0),
+            OrbitGearSpec(0.68, -0.92, -pi / 2, 20.0),
         ),
-        wave_interval=3.6,
-        wave_speed=184.0,
-        wave_gap_deg=64.0,
-        reverse_interval=5.2,
+        wave_interval=4.0,
+        wave_speed=162.0,
+        wave_gap_deg=68.0,
+        reverse_interval=5.6,
     ),
 )
 
@@ -224,7 +253,7 @@ def _point_segment_distance(
 
 
 class ClockTowerRun:
-    """Manage 5-round clock-arena action: hands, orbit gears, shockwaves, reversals, and time stop."""
+    """Manage 5-round clock-arena action: hands, safe alcoves, orbit gears, shockwaves, reversals, and time stop."""
 
     def __init__(self) -> None:
         self.stage_index = 0
@@ -234,6 +263,7 @@ class ClockTowerRun:
         self.notice = ""
         self.notice_until = 0.0
         self.gears: list[tuple[float, float]] = []
+        self.safe_alcoves: list[tuple[float, float]] = []
         self.collected_gears = 0
         self.hand_angles: list[float] = []
         self.orbit_angles: list[float] = []
@@ -276,6 +306,13 @@ class ClockTowerRun:
         interval = self.stage.reverse_interval
         return interval > 0.0 and (interval - self.reverse_timer) <= REVERSE_WARN_TIME
 
+    @property
+    def in_safe_alcove(self) -> bool:
+        return any(
+            hypot(self.x - ax, self.y - ay) <= SAFE_ALCOVE_RADIUS
+            for ax, ay in self.safe_alcoves
+        )
+
     def activate_time_stop(self) -> bool:
         if not self.time_stop_ready:
             return False
@@ -305,6 +342,7 @@ class ClockTowerRun:
         self.time_stop_remaining = 0.0
         self.time_stop_cooldown = 0.0
         self.gears = [_polar_to_xy(r, deg) for r, deg in st.gear_polar]
+        self.safe_alcoves = [_polar_to_xy(r, deg) for r, deg in st.safe_polar]
         self.collected_gears = 0
         self.hand_angles = [hand.start_angle for hand in st.hands]
         self.orbit_angles = [og.start_angle for og in st.orbit_gears]
@@ -315,7 +353,7 @@ class ClockTowerRun:
         self.reverse_timer = 0.0
         self.reverse_warned = False
         self.notice = st.subtitle if notice is None else notice
-        self.notice_until = 4.4
+        self.notice_until = 4.6
 
     def _orbit_gear_positions(self) -> list[tuple[float, float, float]]:
         result: list[tuple[float, float, float]] = []
@@ -399,7 +437,7 @@ class ClockTowerRun:
 
         dx, dy = nx - ARENA_CX, ny - ARENA_CY
         dist = hypot(dx, dy)
-        max_r = ARENA_RADIUS - PLAYER_RADIUS - 12.0
+        max_r = ARENA_RADIUS - PLAYER_RADIUS - 10.0
         if dist > max_r and dist > 0.0:
             scale = max_r / dist
             nx = ARENA_CX + dx * scale
@@ -422,18 +460,21 @@ class ClockTowerRun:
 
         # 피격 판정 (초반 무적 & 시간 정지 중에는 위상 통과)
         if self.elapsed >= SPAWN_GRACE and not self.time_stopped:
-            # A) 시계 바늘 피격
-            for hand, angle in zip(self.stage.hands, self.hand_angles):
-                sx = ARENA_CX + cos(angle) * (CORE_RADIUS + 8.0)
-                sy = ARENA_CY + sin(angle) * (CORE_RADIUS + 8.0)
-                ex = ARENA_CX + cos(angle) * hand.length
-                ey = ARENA_CY + sin(angle) * hand.length
-                hit_dist = _point_segment_distance(self.x, self.y, sx, sy, ex, ey)
-                if hit_dist <= PLAYER_RADIUS + hand.thickness * 0.55:
-                    hx, hy = self.x, self.y
-                    self.begin_round("시계 바늘에 스쳤습니다! 현재 라운드를 다시 시작합니다.")
-                    self.events.append(("hit", hx, hy))
-                    return "reset"
+            sheltered = self.in_safe_alcove
+
+            # A) 시계 바늘 피격 (안전 대피소 안에서는 바늘이 머리 위로 통과!)
+            if not sheltered:
+                for hand, angle in zip(self.stage.hands, self.hand_angles):
+                    sx = ARENA_CX + cos(angle) * (CORE_RADIUS + 8.0)
+                    sy = ARENA_CY + sin(angle) * (CORE_RADIUS + 8.0)
+                    ex = ARENA_CX + cos(angle) * hand.length
+                    ey = ARENA_CY + sin(angle) * hand.length
+                    hit_dist = _point_segment_distance(self.x, self.y, sx, sy, ex, ey)
+                    if hit_dist <= PLAYER_RADIUS + hand.thickness * 0.55:
+                        hx, hy = self.x, self.y
+                        self.begin_round("시계 바늘에 스쳤습니다! 초록 대피소나 SPACE 정지를 활용하세요.")
+                        self.events.append(("hit", hx, hy))
+                        return "reset"
 
             # B) 공전 위험 톱니 피격
             for ox, oy, orad in self._orbit_gear_positions():
@@ -443,7 +484,7 @@ class ClockTowerRun:
                     self.events.append(("hit", hx, hy))
                     return "reset"
 
-            # C) 시간 파동(충격파 링) 피격 (안전 틈새 각도는 통과)
+            # C) 시간 파동(충격파 링) 피격 (대피소 안에도 밀려옴 — 초록 틈새나 SPACE로 돌파!)
             p_dist = hypot(self.x - ARENA_CX, self.y - ARENA_CY)
             p_ang = atan2(self.y - ARENA_CY, self.x - ARENA_CX)
             for wave in self.waves:
@@ -501,6 +542,24 @@ def _draw_decorative_gear(
             cx + cos(a) * (radius + 12), cy + sin(a) * (radius + 12),
             *color, 68,
         )
+
+
+def _draw_safe_alcove(ax: float, ay: float, elapsed: float, occupied: bool) -> None:
+    """Draw a recessed emerald-brass bunker that shields the player from sweeping hands."""
+    pulse = 0.5 + 0.5 * sin(elapsed * 3.8 + ax * 0.02)
+    r = int(SAFE_ALCOVE_RADIUS)
+    fill_col = (26, 68, 66) if occupied else (18, 42, 46)
+    rim_col = (126, 248, 202) if occupied else (92, 198, 168)
+    draw_circle(ax, ay, r + 4, 182, 152, 94, 155)
+    draw_circle(ax, ay, r, *fill_col, 232, filled=True)
+    draw_circle(ax, ay, r, *rim_col, 235 if occupied else 175)
+    draw_circle(ax, ay, r - 6, *rim_col, int((95 if occupied else 50) + 30 * pulse))
+    # 대피소 중앙 방패 십자 문양
+    cross_a = 215 if occupied else 135
+    draw_line(ax - 8, ay, ax + 8, ay, *rim_col, cross_a)
+    draw_line(ax, ay - 8, ax, ay + 8, *rim_col, cross_a)
+    if occupied:
+        draw_circle(ax, ay, int(r + 8 + 4 * pulse), 126, 248, 202, int(115 + 60 * pulse))
 
 
 def _draw_pickup_gear(gx: float, gy: float, elapsed: float) -> None:
@@ -600,6 +659,7 @@ def draw_clock_tower(
     harmless = run.elapsed < SPAWN_GRACE
     frozen = run.time_stopped
     rev_warn = run.reversal_warning and not frozen
+    sheltered = run.in_safe_alcove
 
     # 어두운 시계탑 석실 배경 + 좌우 장식 기어
     _fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, (14, 14, 22))
@@ -653,6 +713,11 @@ def draw_clock_tower(
                 *col,
             )
 
+    # 시계 바늘을 피할 수 있는 안전 대피소들 (바닥에 매립되어 바늘이 위로 지나감!)
+    for ax, ay in run.safe_alcoves:
+        occupied = hypot(run.x - ax, run.y - ay) <= SAFE_ALCOVE_RADIUS
+        _draw_safe_alcove(ax, ay, run.elapsed, occupied)
+
     # 정중앙 시계 코어 제단 (태엽 다 모으면 청록빛으로 활성화!)
     core_border = (122, 236, 198) if run.core_ready else (192, 158, 96)
     core_glow = (118, 236, 198) if run.core_ready else (242, 198, 104)
@@ -668,6 +733,26 @@ def draw_clock_tower(
     for gx, gy in run.gears:
         _draw_pickup_gear(gx, gy, run.elapsed)
 
+    # 주인공이 대피소에 들어가 있으면 바늘 아래로 숨은 느낌을 주도록 먼저 그림
+    def _draw_player_avatar() -> None:
+        if frozen:
+            ending_soon = run.time_stop_remaining <= 0.45
+            ring_col = (255, 198, 112) if (ending_soon and int(run.elapsed * 16) % 2 == 0) else (124, 234, 255)
+            draw_circle(run.x, run.y, 28, *ring_col, 210)
+            draw_circle(run.x, run.y, 22, *ring_col, 70, filled=True)
+        elif sheltered:
+            draw_circle(run.x, run.y, 26, 126, 248, 202, 205)
+        elif harmless:
+            draw_circle(run.x, run.y, 26, 152, 224, 232, 145)
+        draw_circle(run.x, run.y - 14, 14, 10, 10, 14, 150, filled=True)
+        sprite.clip_draw(
+            run.frame * SPRITE_FRAME_SIZE, SPRITE_ROWS[run.facing],
+            SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, run.x, run.y + 4, 70, 70,
+        )
+
+    if sheltered:
+        _draw_player_avatar()
+
     # 시간 파동(충격파 링)
     for wave in run.waves:
         _draw_shockwave(wave, harmless, frozen)
@@ -681,19 +766,8 @@ def draw_clock_tower(
     for hand, angle in zip(run.stage.hands, run.hand_angles):
         _draw_clock_hand(hand, angle, harmless, frozen=frozen)
 
-    # 주인공 렌더링 (초반 무적 / 시간 정지 위상 링 표시)
-    if frozen:
-        ending_soon = run.time_stop_remaining <= 0.45
-        ring_col = (255, 198, 112) if (ending_soon and int(run.elapsed * 16) % 2 == 0) else (124, 234, 255)
-        draw_circle(run.x, run.y, 28, *ring_col, 210)
-        draw_circle(run.x, run.y, 22, *ring_col, 70, filled=True)
-    elif harmless:
-        draw_circle(run.x, run.y, 26, 152, 224, 232, 145)
-    draw_circle(run.x, run.y - 14, 14, 10, 10, 14, 150, filled=True)
-    sprite.clip_draw(
-        run.frame * SPRITE_FRAME_SIZE, SPRITE_ROWS[run.facing],
-        SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, run.x, run.y + 4, 70, 70,
-    )
+    if not sheltered:
+        _draw_player_avatar()
 
     # 시간 정지 화면 전체 정지 베일 & 테두리
     if frozen:
@@ -743,19 +817,21 @@ def draw_clock_tower(
             rev_text = f"역행 {rev_left:.1f}s"
             rev_col = (212, 168, 236)
         hint_font.draw(1184, 866, rev_text, rev_col)
+    elif sheltered:
+        hint_font.draw(1184, 866, "대피소 보호 중", (126, 248, 202))
 
     draw_centered_text(hint_font, "R 재시작 · ESC 일시정지", 1468, 866, (172, 188, 196))
 
     # 하단 안내 바
     if run.notice and run.elapsed < run.notice_until:
-        _fill(220, 62, 1160, 40, (20, 20, 28, 234))
-        draw_rectangle(220, 62, 1380, 102, 182, 150, 92, filled=False)
+        _fill(200, 62, 1200, 40, (20, 20, 28, 234))
+        draw_rectangle(200, 62, 1400, 102, 182, 150, 92, filled=False)
         draw_centered_text(hint_font, run.notice, SCREEN_WIDTH / 2, 82, (240, 224, 190))
 
-    _fill(390, 14, 820, 34, (18, 20, 28, 224))
-    draw_rectangle(390, 14, 1210, 48, 92, 88, 76, filled=False)
+    _fill(340, 14, 920, 34, (18, 20, 28, 224))
+    draw_rectangle(340, 14, 1260, 48, 92, 88, 76, filled=False)
     draw_centered_text(
         hint_font,
-        "방향키 / WASD 이동   ·   SPACE 시간 정지   ·   R 재시작   ·   ESC 일시정지",
+        "방향키 / WASD 이동   ·   초록 대피소: 바늘 회피   ·   SPACE 시간 정지   ·   R 재시작",
         SCREEN_WIDTH / 2, 31, (180, 190, 198),
     )
