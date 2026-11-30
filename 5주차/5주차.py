@@ -214,8 +214,6 @@ MAP_OFFSET_X = 0
 MAP_OFFSET_Y = 0
 START_TILE = (2, 12)
 GOAL_TILE = (22, 1)
-TEST_DOOR_TILE = (3, 12)
-TEST_DOOR_RADIUS = 33
 PROP_SPRITES = {
     "B": (21, 19), "C": (22, 19), "J": (23, 19), "K": (21, 18),
     "S": (23, 18), "R": (16, 13),  # 석상, 무너진 돌
@@ -1219,10 +1217,6 @@ class CellarRun:
     def sample(self, movement_elapsed: float) -> MovementSample:
         return MovementSample(movement_elapsed, self.x, self.y, self.facing, self.frame)
 
-    def near_test_door(self) -> bool:
-        x, y = tile_center(*TEST_DOOR_TILE)
-        return hypot(self.x - x, self.y - y) <= TEST_DOOR_RADIUS
-
     def complete_round(self) -> str:
         if len(self.recording) < 2:
             return "playing"
@@ -1839,18 +1833,6 @@ def draw_monster(sprite: Image, monster: MonsterPose) -> None:
         "h" if monster.moving_left != art.faces_left else "",
         monster.x, monster.y + monster.lift, art.draw_size, art.draw_size,
     )
-
-
-def draw_test_door(hint_font: Font, nearby: bool) -> None:
-    x, y = tile_center(*TEST_DOOR_TILE)
-    trim = (129, 224, 220) if nearby else (74, 140, 145)
-    fill(x - 21, y - 23, 42, 46, (27, 39, 45))
-    draw_rectangle(x - 20, y - 22, x + 20, y + 22, *trim)
-    fill(x - 13, y - 16, 26, 33, (35, 73, 79))
-    draw_line(x - 8, y + 9, x + 8, y + 9, *trim)
-    fill(x + 6, y - 4, 4, 4, trim)
-    label = "ENTER" if nearby else "TEST"
-    draw_centered_text(hint_font, label, x, y + 34, trim)
 
 
 def draw_run_hud(menu_font: Font, hint_font: Font, run: CellarRun) -> None:
@@ -3177,15 +3159,6 @@ def main() -> None:
                 elif screen == "game" and event.key == SDLK_SPACE:
                     if run.activate_time_stop():
                         handle_run_events()
-                elif screen == "game" and event.key in (SDLK_RETURN, SDLK_KP_ENTER):
-                    if run.near_test_door():
-                        result = run.complete_round()
-                        handle_run_events()
-                        held_keys.clear()
-                        delta_time = 0.0
-                        if result == "clear":
-                            cleared_rooms.add("cellar")
-                            screen = "clear"
                 elif screen == "clock" and event.key == SDLK_SPACE:
                     if clock_run.activate_time_stop():
                         handle_clock_events()
@@ -3536,7 +3509,6 @@ def main() -> None:
             cellar.apply_lighting()
             cellar.draw_lamp_glints(run.elapsed)
             draw_ghost_trails(run)
-            draw_test_door(hint_font, run.near_test_door())
             for monster in run.monsters:
                 draw_monster(monster_sprites[monster.kind], monster)
             for ghost in run.ghosts:
