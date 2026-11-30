@@ -244,8 +244,9 @@ PLAYER_SPEED = 205
 PLAYER_ACCELERATION = 780
 PLAYER_STOP_ACCELERATION = 1120
 START_SAFE_RADIUS = 46
+START_INVULN_DURATION = 1.2
 GHOST_HIT_RADIUS = 27
-FIRST_GHOST_DELAY = 0.45
+FIRST_GHOST_DELAY = 1.0
 GHOST_INTERVAL = 0.75
 GHOST_BASE_SPEED = 1.35
 PRESSURE_STEPS = (6.0, 12.0, 17.0)
@@ -1341,8 +1342,11 @@ class CellarRun:
             self.notice = "열쇠가 다른 구역으로 이동했습니다!"
             self.notice_until = self.elapsed + 2.2
             self.events.append(("key_shift", new_kx, new_ky))
-        # 같은 위치에서 출발한 기록이 겹쳐도 계단 앞에서는 안전하다.
-        if hypot(self.x - PLAYER_START[0], self.y - PLAYER_START[1]) > START_SAFE_RADIUS:
+        # 같은 위치에서 출발한 기록이 겹쳐도 계단 앞이나 시작 보호 시간(1.2초) 동안은 안전하다.
+        if (
+            self.elapsed >= START_INVULN_DURATION
+            and hypot(self.x - PLAYER_START[0], self.y - PLAYER_START[1]) > START_SAFE_RADIUS
+        ):
             for ghost in self.ghosts:
                 if not ghost.harmless and hypot(self.x - ghost.pose.x, self.y - ghost.pose.y) < GHOST_HIT_RADIUS:
                     hit_x, hit_y = self.x, self.y
@@ -1770,13 +1774,24 @@ def draw_player_status_effects(run: CellarRun) -> None:
         for ghost in run.ghosts:
             draw_circle(ghost.pose.x, ghost.pose.y, 26, 148, 236, 255, 195)
 
+    # 2라운드 이상 시작 직후 보호 무적 시간(1.2초) 동안 플레이어 주변에 보호 링 표시
+    if run.routes and run.elapsed < START_INVULN_DURATION:
+        remain_ratio = max(0.0, 1.0 - run.elapsed / START_INVULN_DURATION)
+        pulse = 0.5 + 0.5 * sin(run.elapsed * 14.0)
+        ring_a = int(85 + 115 * remain_ratio)
+        draw_circle(run.x, run.y, int(25 + 3 * pulse), 144, 232, 240, ring_a)
+        draw_circle(run.x, run.y, 19, 144, 232, 240, int(ring_a * 0.3), filled=True)
+
     # 슬로우 상태일 때 발밑에 주황빛 감속 링 표시
     if run.elapsed < run.slow_until:
         pulse = 0.5 + 0.5 * sin(run.elapsed * 16.0)
         draw_circle(run.x, run.y - 6, int(22 + 4 * pulse), 246, 164, 96, 175)
 
-    # 안전 구역 밖에서 치명적인 분신이 가까이 다가오면 경고 링 표시
-    if hypot(run.x - PLAYER_START[0], run.y - PLAYER_START[1]) > START_SAFE_RADIUS:
+    # 안전 구역 및 시작 무적 이후에 치명적인 분신이 가까이 다가오면 경고 링 표시
+    if (
+        run.elapsed >= START_INVULN_DURATION
+        and hypot(run.x - PLAYER_START[0], run.y - PLAYER_START[1]) > START_SAFE_RADIUS
+    ):
         closest = 9999.0
         for ghost in run.ghosts:
             if not ghost.harmless:
