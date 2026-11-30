@@ -2982,6 +2982,16 @@ def main() -> None:
             elif kind == "time_stop":
                 sounds.play("ui_confirm")
                 effects.burst_time_stop(ex, ey)
+            elif kind == "wave":
+                sounds.play("ui_move")
+                effects.rings.append(ShockRing(ex, ey, 44, 120, 0.36, (248, 132, 192)))
+            elif kind == "reverse_warn":
+                sounds.play("ui_move")
+                effects.trigger_flash((248, 132, 214), 34, 0.16)
+            elif kind == "reverse":
+                sounds.play("ui_confirm")
+                effects.rings.append(ShockRing(ex, ey, 28, 240, 0.42, (248, 132, 214)))
+                effects.trigger_shake(4.5, 0.16)
             elif kind in ("hit", "timeout"):
                 sounds.play("ghost_hit")
                 effects.burst_ghost_hit(ex, ey)
