@@ -1459,6 +1459,15 @@ class CellarRun:
         return "playing"
 
 
+def round_bgm_name(room_id: str, round_number: int) -> str:
+    """Return escalating BGM track key based on round progression (1~2: base, 3~4: mid, 5+: final)."""
+    if round_number >= 5:
+        return f"{room_id}_final"
+    if round_number >= 3:
+        return f"{room_id}_mid"
+    return room_id
+
+
 class SoundBank:
     """Manage gothic BGM loops and SFX chunks safely with independent volume sliders."""
 
@@ -1473,7 +1482,12 @@ class SoundBank:
         self.sfx: dict[str, object] = {}
         if not pico2d_core.audio_on or not sounds_dir.exists():
             return
-        for name in ("hub", "cellar", "ending"):
+        for name in (
+            "hub", "ending",
+            "cellar", "cellar_mid", "cellar_final",
+            "mirror", "mirror_mid", "mirror_final",
+            "clock", "clock_mid", "clock_final",
+        ):
             path = sounds_dir / f"bgm_{name}.wav"
             if path.exists():
                 self.bgms[name] = pico2d.load_music(str(path))
@@ -3326,7 +3340,7 @@ def main() -> None:
                         effects.clear()
                         last_game_frame = 0
                         sounds.set_paused_duck(False)
-                        sounds.play_bgm("cellar")
+                        sounds.play_bgm(round_bgm_name("cellar", run.round_number))
                         held_keys.clear()
                     elif target == "mirror":
                         sounds.play("ui_confirm")
@@ -3334,7 +3348,7 @@ def main() -> None:
                         mirror_run.reset_all()
                         effects.clear()
                         sounds.set_paused_duck(False)
-                        sounds.play_bgm("hub")
+                        sounds.play_bgm(round_bgm_name("mirror", mirror_run.stage_index + 1))
                         held_keys.clear()
                     elif target == "clock":
                         sounds.play("ui_confirm")
@@ -3342,7 +3356,7 @@ def main() -> None:
                         clock_run.reset_all()
                         effects.clear()
                         sounds.set_paused_duck(False)
-                        sounds.play_bgm("cellar")
+                        sounds.play_bgm(round_bgm_name("clock", clock_run.stage_index + 1))
                         held_keys.clear()
                     elif target == "diary":
                         sounds.play("ui_confirm")
@@ -3394,8 +3408,11 @@ def main() -> None:
                         if best_mirror_moves is None or mirror_run.total_moves < best_mirror_moves:
                             best_mirror_moves = mirror_run.total_moves
                         persist_save()
+                        sounds.play_bgm("hub")
                         held_keys.clear()
                         screen = "mirror_clear"
+                    else:
+                        sounds.play_bgm(round_bgm_name("mirror", mirror_run.stage_index + 1))
                 elif screen == "game" and event.key in KEY_DIRECTIONS:
                     held_keys.add(event.key)
                 elif screen == "hub" and event.key in KEY_DIRECTIONS:
@@ -3638,6 +3655,8 @@ def main() -> None:
                 cleared_rooms.add("clock")
                 persist_save()
                 screen = "clock_clear"
+            else:
+                sounds.play_bgm(round_bgm_name("clock", clock_run.stage_index + 1))
 
         if screen == "mirror":
             move_x = sum(KEY_DIRECTIONS[key][0] for key in held_keys)
@@ -3652,8 +3671,11 @@ def main() -> None:
                 if best_mirror_moves is None or mirror_run.total_moves < best_mirror_moves:
                     best_mirror_moves = mirror_run.total_moves
                 persist_save()
+                sounds.play_bgm("hub")
                 held_keys.clear()
                 screen = "mirror_clear"
+            else:
+                sounds.play_bgm(round_bgm_name("mirror", mirror_run.stage_index + 1))
 
         if screen == "game":
             move_x = sum(KEY_DIRECTIONS[key][0] for key in held_keys)
@@ -3679,6 +3701,8 @@ def main() -> None:
                 best_cellar_score = max(best_cellar_score, run.score)
                 persist_save()
                 screen = "clear"
+            else:
+                sounds.play_bgm(round_bgm_name("cellar", run.round_number))
 
         show_cellar = (
             screen in ("game", "clear")
