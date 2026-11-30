@@ -2979,6 +2979,9 @@ def main() -> None:
             elif kind == "gear":
                 sounds.play("key")
                 effects.burst_key(ex, ey)
+            elif kind == "time_stop":
+                sounds.play("ui_confirm")
+                effects.burst_time_stop(ex, ey)
             elif kind in ("hit", "timeout"):
                 sounds.play("ghost_hit")
                 effects.burst_ghost_hit(ex, ey)
@@ -3158,6 +3161,9 @@ def main() -> None:
                         if result == "clear":
                             cleared_rooms.add("cellar")
                             screen = "clear"
+                elif screen == "clock" and event.key == SDLK_SPACE:
+                    if clock_run.activate_time_stop():
+                        handle_clock_events()
                 elif screen == "clock" and event.key == SDLK_r:
                     sounds.play("ui_move")
                     clock_run.begin_round("시계판 위치를 초기화했습니다.")

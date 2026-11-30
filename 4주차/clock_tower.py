@@ -18,11 +18,14 @@ ARENA_RADIUS = 362.0
 CORE_RADIUS = 46.0
 
 PLAYER_RADIUS = 16.0
-PLAYER_SPEED = 240.0
-PLAYER_ACCEL = 960.0
-PLAYER_STOP_ACCEL = 1280.0
+PLAYER_SPEED = 248.0
+PLAYER_ACCEL = 980.0
+PLAYER_STOP_ACCEL = 1320.0
 SPAWN_GRACE = 1.2
 GEAR_PICKUP_RADIUS = 28.0
+TIME_STOP_DURATION = 1.5
+TIME_STOP_COOLDOWN = 7.5
+GEAR_COOLDOWN_REDUCTION = 1.5
 
 SPRITE_FRAME_SIZE = 320
 SPRITE_ROWS = {
@@ -111,6 +114,8 @@ class ClockTowerRun:
         self.gears: list[tuple[float, float]] = []
         self.collected_gears = 0
         self.hand_angles: list[float] = []
+        self.time_stop_remaining = 0.0
+        self.time_stop_cooldown = 0.0
         self.reset_all()
 
     @property
@@ -129,6 +134,24 @@ class ClockTowerRun:
     def core_ready(self) -> bool:
         return len(self.gears) == 0
 
+    @property
+    def time_stopped(self) -> bool:
+        return self.time_stop_remaining > 0.0
+
+    @property
+    def time_stop_ready(self) -> bool:
+        return not self.time_stopped and self.time_stop_cooldown <= 0.0
+
+    def activate_time_stop(self) -> bool:
+        if not self.time_stop_ready:
+            return False
+        self.time_stop_remaining = TIME_STOP_DURATION
+        self.time_stop_cooldown = TIME_STOP_COOLDOWN
+        self.notice = f"시간 정지 발동! {TIME_STOP_DURATION:.1f}초 동안 시계가 멈춥니다 (통과 가능)"
+        self.notice_until = self.elapsed + TIME_STOP_DURATION + 0.5
+        self.events.append(("time_stop", self.x, self.y))
+        return True
+
     def reset_all(self) -> None:
         self.stage_index = 0
         self.begin_round()
@@ -145,6 +168,8 @@ class ClockTowerRun:
         self.last_step_frame = 0
         self.elapsed = 0.0
         self.world_clock = 0.0
+        self.time_stop_remaining = 0.0
+        self.time_stop_cooldown = 0.0
         self.gears = [_polar_to_xy(r, deg) for r, deg in st.gear_polar]
         self.collected_gears = 0
         self.hand_angles = [hand.start_angle for hand in st.hands]
@@ -156,11 +181,20 @@ class ClockTowerRun:
         if delta_time <= 0.0:
             return "playing"
         self.elapsed += delta_time
-        self.world_clock += delta_time
 
-        # 시계 바늘 회전 갱신
-        for idx, hand in enumerate(self.stage.hands):
-            self.hand_angles[idx] += hand.speed * delta_time
+        if self.time_stop_remaining > 0.0:
+            self.time_stop_remaining = max(0.0, self.time_stop_remaining - delta_time)
+            world_dt = 0.0
+        else:
+            self.time_stop_cooldown = max(0.0, self.time_stop_cooldown - delta_time)
+            world_dt = delta_time
+
+        self.world_clock += world_dt
+
+        # 시계 바늘 회전 갱신 (시간 정지 중 정지)
+        if world_dt > 0.0:
+            for idx, hand in enumerate(self.stage.hands):
+                self.hand_angles[idx] += hand.speed * world_dt
 
         # 플레이어 이동
         input_len = hypot(move_x, move_y)
@@ -201,8 +235,8 @@ class ClockTowerRun:
             self.frame = 0
             self.last_step_frame = 0
 
-        # 1) 시계 바늘 피격 판정 (초반 무적 시간 이후 & 코어 외곽)
-        if self.elapsed >= SPAWN_GRACE:
+        # 1) 시계 바늘 피격 판정 (초반 무적 & 시간 정지 중에는 위상 통과)
+        if self.elapsed >= SPAWN_GRACE and not self.time_stopped:
             for hand, angle in zip(self.stage.hands, self.hand_angles):
                 sx = ARENA_CX + cos(angle) * (CORE_RADIUS + 8.0)
                 sy = ARENA_CY + sin(angle) * (CORE_RADIUS + 8.0)
@@ -222,11 +256,12 @@ class ClockTowerRun:
             self.events.append(("timeout", hx, hy))
             return "reset"
 
-        # 3) 부서진 태엽 조각 수집
+        # 3) 부서진 태엽 조각 수집 (수집 시 시간 정지 쿨타임 단축!)
         remaining_gears: list[tuple[float, float]] = []
         for gx, gy in self.gears:
             if hypot(self.x - gx, self.y - gy) <= GEAR_PICKUP_RADIUS:
                 self.collected_gears += 1
+                self.time_stop_cooldown = max(0.0, self.time_stop_cooldown - GEAR_COOLDOWN_REDUCTION)
                 self.events.append(("gear", gx, gy))
             else:
                 remaining_gears.append((gx, gy))
@@ -277,24 +312,25 @@ def _draw_pickup_gear(gx: float, gy: float, elapsed: float) -> None:
         _fill(tx - 3, ty - 3, 6, 6, (255, 224, 128))
 
 
-def _draw_clock_hand(hand: HandSpec, angle: float, harmless: bool) -> None:
+def _draw_clock_hand(hand: HandSpec, angle: float, harmless: bool, frozen: bool = False) -> None:
     cos_a, sin_a = cos(angle), sin(angle)
     px, py = -sin_a, cos_a
     start_r = CORE_RADIUS + 6.0
     sx, sy = ARENA_CX + cos_a * start_r, ARENA_CY + sin_a * start_r
     ex, ey = ARENA_CX + cos_a * hand.length, ARENA_CY + sin_a * hand.length
 
-    outer_alpha = 95 if harmless else 190
-    core_alpha = 140 if harmless else 255
+    color = (128, 224, 248) if frozen else hand.color
+    outer_alpha = 85 if (harmless or frozen) else 195
+    core_alpha = 140 if (harmless or frozen) else 255
     half_w = int(hand.thickness * 0.55)
     for off in range(-half_w, half_w + 1):
         draw_line(
             sx + px * off, sy + py * off,
             ex + px * off, ey + py * off,
-            *hand.color, outer_alpha,
+            *color, outer_alpha,
         )
-    draw_line(sx, sy, ex, ey, 255, 242, 220, core_alpha)
-    draw_circle(ex, ey, int(hand.thickness * 0.65), *hand.color, core_alpha, filled=True)
+    draw_line(sx, sy, ex, ey, 224, 248, 255 if frozen else 220, core_alpha)
+    draw_circle(ex, ey, int(hand.thickness * 0.65), *color, core_alpha, filled=True)
 
 
 def draw_clock_tower(
@@ -360,11 +396,17 @@ def draw_clock_tower(
 
     # 회전 시계 바늘들
     harmless = run.elapsed < SPAWN_GRACE
+    frozen = run.time_stopped
     for hand, angle in zip(run.stage.hands, run.hand_angles):
-        _draw_clock_hand(hand, angle, harmless)
+        _draw_clock_hand(hand, angle, harmless, frozen=frozen)
 
-    # 주인공 렌더링 (초반 무적 시간엔 연한 보호 링 표시)
-    if harmless:
+    # 주인공 렌더링 (초반 무적 / 시간 정지 위상 링 표시)
+    if frozen:
+        ending_soon = run.time_stop_remaining <= 0.45
+        ring_col = (255, 198, 112) if (ending_soon and int(run.elapsed * 16) % 2 == 0) else (124, 234, 255)
+        draw_circle(run.x, run.y, 28, *ring_col, 210)
+        draw_circle(run.x, run.y, 22, *ring_col, 70, filled=True)
+    elif harmless:
         draw_circle(run.x, run.y, 26, 152, 224, 232, 145)
     draw_circle(run.x, run.y - 14, 14, 10, 10, 14, 150, filled=True)
     sprite.clip_draw(
@@ -372,22 +414,44 @@ def draw_clock_tower(
         SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE, run.x, run.y + 4, 70, 70,
     )
 
+    # 시간 정지 화면 전체 정지 베일 & 테두리
+    if frozen:
+        ending_soon = run.time_stop_remaining <= 0.45
+        border_col = (255, 192, 102) if (ending_soon and int(run.elapsed * 14) % 2 == 0) else (124, 228, 255)
+        _fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, (78, 196, 238, 24))
+        edge_a = int(125 + 45 * pulse)
+        _fill(0, 0, SCREEN_WIDTH, 8, (*border_col, edge_a))
+        _fill(0, SCREEN_HEIGHT - 8, SCREEN_WIDTH, 8, (*border_col, edge_a))
+        _fill(0, 0, 8, SCREEN_HEIGHT, (*border_col, edge_a))
+        _fill(SCREEN_WIDTH - 8, 0, 8, SCREEN_HEIGHT, (*border_col, edge_a))
+
     # 상단 HUD 바
     _fill(18, 844, 1564, 46, (22, 20, 26, 238))
     draw_rectangle(18, 844, 1582, 890, 182, 150, 92, filled=False)
     menu_font.draw(36, 867, "Ⅲ. 멈춘 시계탑", (242, 212, 148))
-    hint_font.draw(300, 866, f"{run.stage.title}  ({run.stage_index + 1}/{run.stage_count})", (232, 220, 196))
+    hint_font.draw(285, 866, f"{run.stage.title} ({run.stage_index + 1}/{run.stage_count})", (232, 220, 196))
 
     remaining = max(0, int(run.stage.time_limit - run.elapsed + 0.999))
-    low_time = remaining <= 8
+    low_time = remaining <= 7
     time_col = (255, 112, 104) if (low_time and int(run.elapsed * 4) % 2 == 0) else (
         (248, 166, 112) if low_time else (224, 214, 192)
     )
-    hint_font.draw(720, 866, f"TIME {remaining:02d}s", time_col)
+    hint_font.draw(690, 866, f"TIME {remaining:02d}s", time_col)
 
-    gear_text = "코어로 이동!" if run.core_ready else f"태엽  {run.collected_gears}/{run.total_gears}"
+    gear_text = "코어로 이동!" if run.core_ready else f"태엽 {run.collected_gears}/{run.total_gears}"
     gear_col = (122, 236, 198) if run.core_ready else (255, 214, 110)
-    hint_font.draw(880, 866, gear_text, gear_col)
+    hint_font.draw(836, 866, gear_text, gear_col)
+
+    if run.time_stopped:
+        stop_text = f"정지 {run.time_stop_remaining:.1f}s"
+        stop_col = (124, 238, 255)
+    elif run.time_stop_ready:
+        stop_text = "정지[SPACE] 준비"
+        stop_col = (132, 236, 232)
+    else:
+        stop_text = f"정지 충전 {run.time_stop_cooldown:.1f}s"
+        stop_col = (156, 168, 182)
+    hint_font.draw(1010, 866, stop_text, stop_col)
 
     draw_centered_text(hint_font, "R 재시작  ·  ESC 일시정지", 1456, 866, (172, 188, 196))
 
@@ -397,10 +461,10 @@ def draw_clock_tower(
         draw_rectangle(240, 62, 1360, 102, 182, 150, 92, filled=False)
         draw_centered_text(hint_font, run.notice, SCREEN_WIDTH / 2, 82, (240, 224, 190))
 
-    _fill(460, 14, 680, 34, (18, 20, 28, 224))
-    draw_rectangle(460, 14, 1140, 48, 92, 88, 76, filled=False)
+    _fill(390, 14, 820, 34, (18, 20, 28, 224))
+    draw_rectangle(390, 14, 1210, 48, 92, 88, 76, filled=False)
     draw_centered_text(
         hint_font,
-        "방향키 / WASD 이동   ·   R 다시 시작   ·   ESC 일시정지",
+        "방향키 / WASD 이동   ·   SPACE 시간 정지   ·   R 재시작   ·   ESC 일시정지",
         SCREEN_WIDTH / 2, 31, (180, 190, 198),
     )
