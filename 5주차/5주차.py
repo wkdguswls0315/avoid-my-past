@@ -1,4 +1,5 @@
 import ctypes
+import json
 import random
 import sys
 from bisect import bisect_right
@@ -14,6 +15,87 @@ def resource_root() -> Path:
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS"))
     return Path(__file__).resolve().parents[1]
+
+
+def save_file_path() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "save_data.json"
+    return Path(__file__).resolve().parent / "save_data.json"
+
+
+VALID_ROOM_IDS = frozenset(("cellar", "mirror", "clock"))
+
+
+def load_save_data() -> dict:
+    default = {
+        "cleared_rooms": set(),
+        "best_cellar_score": 0,
+        "best_mirror_moves": None,
+        "bgm_volume": 70,
+        "sfx_volume": 80,
+        "fullscreen": False,
+        "seen_story": False,
+        "has_save": False,
+    }
+    path = save_file_path()
+    if not path.exists():
+        return default
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return default
+    except (OSError, ValueError):
+        return default
+
+    rooms_raw = raw.get("cleared_rooms", [])
+    cleared = {r for r in rooms_raw if isinstance(r, str) and r in VALID_ROOM_IDS} if isinstance(rooms_raw, list) else set()
+    best_score = raw.get("best_cellar_score", 0)
+    best_score = int(best_score) if isinstance(best_score, (int, float)) and best_score >= 0 else 0
+    best_moves = raw.get("best_mirror_moves", None)
+    best_moves = int(best_moves) if isinstance(best_moves, (int, float)) and best_moves > 0 else None
+    bgm_vol = raw.get("bgm_volume", 70)
+    bgm_vol = max(0, min(100, int(bgm_vol))) if isinstance(bgm_vol, (int, float)) else 70
+    sfx_vol = raw.get("sfx_volume", 80)
+    sfx_vol = max(0, min(100, int(sfx_vol))) if isinstance(sfx_vol, (int, float)) else 80
+    fullscreen = bool(raw.get("fullscreen", False))
+    seen_story = bool(raw.get("seen_story", False))
+    return {
+        "cleared_rooms": cleared,
+        "best_cellar_score": best_score,
+        "best_mirror_moves": best_moves,
+        "bgm_volume": bgm_vol,
+        "sfx_volume": sfx_vol,
+        "fullscreen": fullscreen,
+        "seen_story": seen_story,
+        "has_save": bool(cleared or seen_story),
+    }
+
+
+def write_save_data(
+    cleared_rooms: set[str],
+    best_cellar_score: int,
+    best_mirror_moves: int | None,
+    bgm_volume: int,
+    sfx_volume: int,
+    fullscreen: bool,
+    seen_story: bool,
+) -> None:
+    payload = {
+        "cleared_rooms": sorted(r for r in cleared_rooms if r in VALID_ROOM_IDS),
+        "best_cellar_score": max(0, int(best_cellar_score)),
+        "best_mirror_moves": int(best_mirror_moves) if best_mirror_moves is not None else None,
+        "bgm_volume": max(0, min(100, int(bgm_volume))),
+        "sfx_volume": max(0, min(100, int(sfx_volume))),
+        "fullscreen": bool(fullscreen),
+        "seen_story": bool(seen_story),
+    }
+    try:
+        save_file_path().write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
 
 if getattr(sys, "frozen", False):
@@ -79,7 +161,12 @@ WINDOW_HEIGHT = 720
 MENU_BUTTON_CENTER_X = 610
 MENU_BUTTON_HALF_WIDTH = 290
 MENU_BUTTON_HALF_HEIGHT = 34
-MENU_ITEMS = (("게임 시작", 500), ("종료", 380), ("설정", 260))
+MENU_ITEMS = (("게임 시작", 500), ("설정", 380), ("종료", 260))
+MENU_ITEMS_CONTINUE = (("이어하기", 545), ("새로 시작", 450), ("설정", 355), ("종료", 260))
+
+
+def current_menu_items(has_save: bool) -> tuple[tuple[str, int], ...]:
+    return MENU_ITEMS_CONTINUE if has_save else MENU_ITEMS
 SETTINGS_ITEM_Y = (555, 455, 355, 255)
 VOLUME_BAR_LEFT = 515
 VOLUME_BAR_RIGHT = 765
@@ -146,7 +233,7 @@ MEMORY_ENTRIES = (
             "\"거울 너머의 나와 처음으로 같은 걸음을 내디뎠다.",
             "피해야 할 그림자가 아니라, 함께 나아가야 할 나의 조각이었다.\"",
         ),
-        "거울 너머의 기억이 아직 흐릿하게 잠겨 있다...  (2번째 미니게임 · 준비 중)",
+        "아직 봉인된 페이지...  'Ⅱ. 거울의 회랑'의 5라운드를 통과하면 두 번째 기억이 떠오른다.",
     ),
     (
         "clock",
@@ -155,7 +242,7 @@ MEMORY_ENTRIES = (
             "\"멈춰 있던 시계 바늘이 다시 움직이기 시작했다.",
             "이제는 이 기억의 저택을 벗어나, 내일로 돌아갈 시간이다.\"",
         ),
-        "마지막 페이지는 찢어진 채 멈춰 있다...  (3번째 미니게임 · 준비 중)",
+        "아직 봉인된 페이지...  'Ⅲ. 멈춘 시계탑'의 5라운드를 통과하면 마지막 기억이 떠오른다.",
     ),
 )
 PAUSE_ITEMS = (("로비로 돌아가기", 470), ("설정", 370), ("게임 종료", 270))
@@ -360,9 +447,9 @@ def mouse_event_to_canvas_position(x: int, y: int) -> tuple[float, float]:
     return float(x), SCREEN_HEIGHT - y
 
 
-def menu_item_at(screen: str, x: float, y: float) -> int | None:
+def menu_item_at(screen: str, x: float, y: float, has_save: bool = False) -> int | None:
     item_positions = {
-        "menu": tuple(item_y for _, item_y in MENU_ITEMS),
+        "menu": tuple(item_y for _, item_y in current_menu_items(has_save)),
         "settings": SETTINGS_ITEM_Y,
         "pause": PAUSE_ITEM_Y,
     }[screen]
@@ -2716,15 +2803,29 @@ def draw_menu(
     hint_font: Font,
     selected_item: int,
     sprite: Image,
+    has_save: bool = False,
+    cleared_count: int = 0,
+    best_score: int = 0,
 ) -> None:
     draw_menu_background(sprite)
     draw_menu_title(title_font, hint_font)
-    for index, (label, y) in enumerate(MENU_ITEMS):
+    if has_save:
+        summary = f"저장된 기록  ·  기억 보석 {cleared_count}/3"
+        if best_score > 0:
+            summary += f"  ·  최고 {best_score}점"
+        fill(MENU_BUTTON_CENTER_X - 260, 596, 520, 36, (14, 28, 42, 224))
+        draw_rectangle(
+            MENU_BUTTON_CENTER_X - 260, 596,
+            MENU_BUTTON_CENTER_X + 260, 632,
+            102, 168, 174, filled=False,
+        )
+        draw_centered_text(hint_font, summary, MENU_BUTTON_CENTER_X, 614, (238, 214, 156))
+    for index, (label, y) in enumerate(current_menu_items(has_save)):
         draw_menu_button(
             menu_font, label, y, index == selected_item, MENU_BUTTON_CENTER_X
         )
     draw_menu_footer(
-        hint_font, "USE  UP / DOWN  TO SELECT       ENTER  TO CONFIRM"
+        hint_font, "방향키 위/아래 선택     ·     ENTER 확인"
     )
 
 
@@ -2904,7 +3005,14 @@ def main() -> None:
     hub_elapsed = 0.0
     hub_whisper = ""
     hub_whisper_until = 0.0
-    cleared_rooms: set[str] = set()
+    saved = load_save_data()
+    cleared_rooms: set[str] = set(saved["cleared_rooms"])
+    best_cellar_score: int = saved["best_cellar_score"]
+    best_mirror_moves: int | None = saved["best_mirror_moves"]
+    seen_story: bool = saved["seen_story"]
+    has_save: bool = saved["has_save"]
+    sounds.set_bgm_volume(saved["bgm_volume"])
+    sounds.set_sfx_volume(saved["sfx_volume"])
     last_hub_frame = 0
     last_game_frame = 0
     ghost_mote_timer = 0.0
@@ -2917,10 +3025,25 @@ def main() -> None:
     selected_settings_item = 0
     selected_pause_item = 0
     dragging_volume_item: int | None = None
-    fullscreen = False
+    fullscreen = saved["fullscreen"]
+    if fullscreen:
+        set_display_mode(True)
     sounds.play_bgm("hub")
 
-    def enter_hub() -> None:
+    def persist_save() -> None:
+        nonlocal has_save
+        has_save = bool(cleared_rooms or seen_story)
+        write_save_data(
+            cleared_rooms,
+            best_cellar_score,
+            best_mirror_moves,
+            sounds.bgm_volume,
+            sounds.sfx_volume,
+            fullscreen,
+            seen_story,
+        )
+
+    def enter_hub(whisper: str = "") -> None:
         nonlocal screen, hub_x, hub_y, hub_vx, hub_vy
         nonlocal hub_facing, hub_frame, hub_animation_time, hub_elapsed, last_hub_frame
         nonlocal hub_whisper, hub_whisper_until
@@ -2930,8 +3053,8 @@ def main() -> None:
         hub_facing, hub_frame = "up", 0
         hub_animation_time = 0.0
         hub_elapsed = 0.0
-        hub_whisper = ""
-        hub_whisper_until = 0.0
+        hub_whisper = whisper
+        hub_whisper_until = 3.8 if whisper else 0.0
         last_hub_frame = 0
         effects.clear()
         sounds.set_paused_duck(False)
@@ -2950,8 +3073,30 @@ def main() -> None:
         sounds.play_bgm("hub")
         held_keys.clear()
 
+    def activate_menu_item(item_index: int) -> None:
+        nonlocal running, pause_menu_open, screen, selected_menu_item
+        nonlocal best_cellar_score, best_mirror_moves, seen_story
+        label = current_menu_items(has_save)[item_index][0]
+        if label == "이어하기":
+            enter_hub(f"저장된 기억을 불러왔습니다.  (기억 보석 {len(cleared_rooms)}/3)")
+        elif label == "새로 시작":
+            cleared_rooms.clear()
+            best_cellar_score = 0
+            best_mirror_moves = None
+            seen_story = False
+            selected_menu_item = 0
+            persist_save()
+            start_story()
+        elif label == "게임 시작":
+            start_story()
+        elif label == "설정":
+            pause_menu_open = False
+            screen = "settings"
+        else:
+            running = False
+
     def advance_story() -> None:
-        nonlocal story_scene, story_scene_elapsed, story_reveal_all, last_story_chars
+        nonlocal story_scene, story_scene_elapsed, story_reveal_all, last_story_chars, seen_story
         _, lines = INTRO_SCENES[story_scene]
         total_chars = sum(len(line) for line in lines)
         if not story_reveal_all and int(story_scene_elapsed * STORY_TYPE_SPEED) < total_chars:
@@ -2966,6 +3111,8 @@ def main() -> None:
             story_reveal_all = False
             last_story_chars = 0
         else:
+            seen_story = True
+            persist_save()
             enter_hub()
 
     def handle_clock_events() -> None:
@@ -3090,9 +3237,12 @@ def main() -> None:
                         screen = "hub"
                     elif screen == "story":
                         sounds.play("ui_move")
+                        seen_story = True
+                        persist_save()
                         enter_hub()
                     elif screen == "hub":
                         sounds.play("ui_move")
+                        selected_menu_item = 0
                         screen = "menu"
                         held_keys.clear()
                     else:
@@ -3181,6 +3331,9 @@ def main() -> None:
                         held_keys.clear()
                     elif res == "clear":
                         cleared_rooms.add("mirror")
+                        if best_mirror_moves is None or mirror_run.total_moves < best_mirror_moves:
+                            best_mirror_moves = mirror_run.total_moves
+                        persist_save()
                         held_keys.clear()
                         screen = "mirror_clear"
                 elif screen == "game" and event.key in KEY_DIRECTIONS:
@@ -3188,10 +3341,10 @@ def main() -> None:
                 elif screen == "hub" and event.key in KEY_DIRECTIONS:
                     held_keys.add(event.key)
                 elif screen == "menu" and event.key in (SDLK_UP, SDLK_w):
-                    selected_menu_item = (selected_menu_item - 1) % 3
+                    selected_menu_item = (selected_menu_item - 1) % len(current_menu_items(has_save))
                     sounds.play("ui_move")
                 elif screen == "menu" and event.key in (SDLK_DOWN, SDLK_s):
-                    selected_menu_item = (selected_menu_item + 1) % 3
+                    selected_menu_item = (selected_menu_item + 1) % len(current_menu_items(has_save))
                     sounds.play("ui_move")
                 elif screen == "pause" and event.key in (SDLK_UP, SDLK_w):
                     selected_pause_item = (selected_pause_item - 1) % len(PAUSE_ITEMS)
@@ -3207,13 +3360,7 @@ def main() -> None:
                     sounds.play("ui_move")
                 elif screen == "menu" and event.key in (SDLK_RETURN, SDLK_KP_ENTER):
                     sounds.play("ui_confirm")
-                    if selected_menu_item == 0:
-                        start_story()
-                    elif selected_menu_item == 1:
-                        running = False
-                    else:
-                        pause_menu_open = False
-                        screen = "settings"
+                    activate_menu_item(selected_menu_item)
                 elif screen == "pause" and event.key in (SDLK_RETURN, SDLK_KP_ENTER):
                     sounds.play("ui_confirm")
                     if selected_pause_item == 0:
@@ -3237,6 +3384,7 @@ def main() -> None:
                         else:
                             sounds.toggle_bgm_mute()
                             sounds.play("ui_confirm")
+                        persist_save()
                     elif selected_settings_item == 1:
                         if delta_vol:
                             sounds.set_sfx_volume(sounds.sfx_volume + delta_vol)
@@ -3244,10 +3392,12 @@ def main() -> None:
                         else:
                             sounds.toggle_sfx_mute()
                             sounds.play("ui_confirm")
+                        persist_save()
                     elif selected_settings_item == 2:
                         fullscreen = not fullscreen
                         set_display_mode(fullscreen)
                         sounds.play("ui_confirm")
+                        persist_save()
                     else:
                         sounds.play("ui_move")
                         dragging_volume_item = None
@@ -3259,11 +3409,13 @@ def main() -> None:
                     if dragging_volume_item == 0 and new_vol != sounds.bgm_volume:
                         sounds.set_bgm_volume(new_vol)
                         sounds.play("ui_move")
+                        persist_save()
                     elif dragging_volume_item == 1 and new_vol != sounds.sfx_volume:
                         sounds.set_sfx_volume(new_vol)
                         sounds.play("ui_move")
+                        persist_save()
                 else:
-                    hovered_item = menu_item_at(screen, mouse_x, mouse_y)
+                    hovered_item = menu_item_at(screen, mouse_x, mouse_y, has_save)
                     if hovered_item is not None:
                         if screen == "menu":
                             if selected_menu_item != hovered_item:
@@ -3277,7 +3429,7 @@ def main() -> None:
                 dragging_volume_item = None
             elif event.type == SDL_MOUSEMOTION and screen == "pause":
                 mouse_x, mouse_y = mouse_event_to_canvas_position(event.x, event.y)
-                hovered_item = menu_item_at(screen, mouse_x, mouse_y)
+                hovered_item = menu_item_at(screen, mouse_x, mouse_y, has_save)
                 if hovered_item is not None and selected_pause_item != hovered_item:
                     selected_pause_item = hovered_item
                     sounds.play("ui_move")
@@ -3300,17 +3452,11 @@ def main() -> None:
                 and screen in ("menu", "settings", "pause")
             ):
                 mouse_x, mouse_y = mouse_event_to_canvas_position(event.x, event.y)
-                clicked_item = menu_item_at(screen, mouse_x, mouse_y)
+                clicked_item = menu_item_at(screen, mouse_x, mouse_y, has_save)
                 if clicked_item is not None and screen == "menu":
                     selected_menu_item = clicked_item
                     sounds.play("ui_confirm")
-                    if clicked_item == 0:
-                        start_story()
-                    elif clicked_item == 1:
-                        running = False
-                    else:
-                        pause_menu_open = False
-                        screen = "settings"
+                    activate_menu_item(clicked_item)
                 elif clicked_item is not None and screen == "pause":
                     selected_pause_item = clicked_item
                     sounds.play("ui_confirm")
@@ -3345,10 +3491,12 @@ def main() -> None:
                             else:
                                 sounds.set_sfx_volume(sounds.sfx_volume + VOLUME_STEP)
                             sounds.play("ui_move")
+                        persist_save()
                     elif clicked_item == 2:
                         fullscreen = not fullscreen
                         set_display_mode(fullscreen)
                         sounds.play("ui_confirm")
+                        persist_save()
                     else:
                         sounds.play("ui_move")
                         dragging_volume_item = None
@@ -3418,6 +3566,7 @@ def main() -> None:
                 held_keys.clear()
             if res == "clear":
                 cleared_rooms.add("clock")
+                persist_save()
                 screen = "clock_clear"
 
         if screen == "mirror":
@@ -3430,6 +3579,9 @@ def main() -> None:
                 held_keys.clear()
             elif res == "clear":
                 cleared_rooms.add("mirror")
+                if best_mirror_moves is None or mirror_run.total_moves < best_mirror_moves:
+                    best_mirror_moves = mirror_run.total_moves
+                persist_save()
                 held_keys.clear()
                 screen = "mirror_clear"
 
@@ -3454,6 +3606,8 @@ def main() -> None:
                 held_keys.clear()
             if result == "clear":
                 cleared_rooms.add("cellar")
+                best_cellar_score = max(best_cellar_score, run.score)
+                persist_save()
                 screen = "clear"
 
         show_cellar = (
@@ -3546,7 +3700,10 @@ def main() -> None:
             )
         elif screen == "menu":
             draw_menu(
-                title_font, menu_font, hint_font, selected_menu_item, sprite
+                title_font, menu_font, hint_font, selected_menu_item, sprite,
+                has_save=has_save,
+                cleared_count=len(cleared_rooms),
+                best_score=best_cellar_score,
             )
         elif screen == "clock_clear":
             fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, (10, 12, 20, 210))
