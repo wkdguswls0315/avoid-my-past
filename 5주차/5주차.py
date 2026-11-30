@@ -151,6 +151,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from clock_tower import ClockTowerRun, draw_clock_tower
+from ending_scene import EndingCutscene
 from mirror_room import MirrorHallRun, draw_mirror_hall
 
 
@@ -1472,7 +1473,7 @@ class SoundBank:
         self.sfx: dict[str, object] = {}
         if not pico2d_core.audio_on or not sounds_dir.exists():
             return
-        for name in ("hub", "cellar"):
+        for name in ("hub", "cellar", "ending"):
             path = sounds_dir / f"bgm_{name}.wav"
             if path.exists():
                 self.bgms[name] = pico2d.load_music(str(path))
@@ -2502,12 +2503,29 @@ def draw_hub(
         badge_pos = (mirror_x, mirror_y + 42, "ENTER 들여다보기", (164, 218, 238))
         bottom_prompt = "ENTER 키를 눌러 '낡은 거울' 들여다보기"
     elif target == "clock_center":
-        badge_pos = (HUB_CENTER_X, HUB_CENTER_Y + 148, "ENTER 확인", (238, 206, 134))
-        bottom_prompt = "ENTER 키를 눌러 중앙의 '기억 시계' 확인하기"
+        if len(cleared_rooms) >= len(MEMORY_ENTRIES):
+            badge_pos = (HUB_CENTER_X, HUB_CENTER_Y + 148, "ENTER 최종 엔딩", (248, 214, 120))
+            bottom_prompt = "★ ENTER 키를 눌러 '최종 진실 엔딩' 감상하기 ★"
+        else:
+            badge_pos = (HUB_CENTER_X, HUB_CENTER_Y + 148, "ENTER 확인", (238, 206, 134))
+            bottom_prompt = "ENTER 키를 눌러 중앙의 '기억 시계' 확인하기"
+
+    # 모든 보석이 모였을 때 중앙 시계 위에 황금빛 엔딩 해금 오라와 떠오르는 빛가루 표시
+    if len(cleared_rooms) >= len(MEMORY_ENTRIES):
+        awakening = 0.5 + 0.5 * sin(elapsed * 3.0)
+        draw_circle(HUB_CENTER_X, HUB_CENTER_Y, int(152 + 10 * awakening), 248, 214, 122, int(65 + 55 * awakening))
+        draw_circle(HUB_CENTER_X, HUB_CENTER_Y, 132, 248, 214, 122, int(22 + 18 * awakening), filled=True)
+        for mote in range(8):
+            ang = elapsed * 0.7 + mote * (pi / 4)
+            rise = (elapsed * 28 + mote * 17) % 110
+            mx = HUB_CENTER_X + cos(ang) * 95
+            my = HUB_CENTER_Y - 40 + rise
+            ma = int(165 * sin(pi * rise / 110))
+            draw_circle(mx, my, 3, 255, 232, 162, ma, filled=True)
 
     if badge_pos is not None:
         bx, by, btext, bcolor = badge_pos
-        bw = 148 if len(btext) > 8 else 124
+        bw = 166 if len(btext) > 9 else (148 if len(btext) > 8 else 124)
         fill(bx - bw / 2, by - 14, bw, 28, (18, 26, 34, 236))
         draw_rectangle(bx - bw / 2, by - 14, bx + bw / 2, by + 14, *bcolor, filled=False)
         draw_centered_text(hint_font, btext, bx, by, (242, 240, 228))
@@ -2517,7 +2535,9 @@ def draw_hub(
     if whisper and elapsed < whisper_until:
         active_whisper = whisper
     elif elapsed < 5.8 and target is None:
-        if "cellar" in cleared_rooms:
+        if len(cleared_rooms) >= len(MEMORY_ENTRIES):
+            active_whisper = "\"세 개의 기억 보석이 모두 빛나고 있어! 중앙 시계 앞으로 다가가 보자.\""
+        elif "cellar" in cleared_rooms:
             active_whisper = "\"첫 번째 기억 보석이 빛나고 있어... 기억의 일기장을 펼쳐볼까.\""
         else:
             active_whisper = "\"중앙 시계의 보석이 모두 비어 있다... 먼저 왼쪽 'Ⅰ. 지하 저장고'부터 확인해 보자.\""
@@ -2990,6 +3010,7 @@ def main() -> None:
     run = CellarRun()
     mirror_run = MirrorHallRun()
     clock_run = ClockTowerRun()
+    ending = EndingCutscene(assets / "ending")
     sounds = SoundBank(assets / "sounds")
     effects = EffectsManager()
     held_keys: set[int] = set()
@@ -3094,6 +3115,27 @@ def main() -> None:
             screen = "settings"
         else:
             running = False
+
+    def start_ending() -> None:
+        nonlocal screen
+        screen = "ending"
+        ending.reset()
+        effects.clear()
+        sounds.set_paused_duck(False)
+        sounds.play_bgm("ending")
+        held_keys.clear()
+
+    def advance_ending() -> None:
+        res = ending.advance()
+        if res == "reveal":
+            sounds.play("ui_move")
+        elif res == "next":
+            sounds.play("ui_confirm")
+        elif res == "epilogue":
+            sounds.play("stage_clear")
+        elif res == "done":
+            sounds.play("ui_confirm")
+            enter_hub("\"기억의 여정이 끝났다. 언제든 중앙 시계에서 엔딩을 다시 감상할 수 있다.\"")
 
     def advance_story() -> None:
         nonlocal story_scene, story_scene_elapsed, story_reveal_all, last_story_chars, seen_story
@@ -3240,6 +3282,15 @@ def main() -> None:
                         seen_story = True
                         persist_save()
                         enter_hub()
+                    elif screen == "ending":
+                        sounds.play("ui_move")
+                        if ending.epilogue_mode:
+                            selected_menu_item = 0
+                            screen = "menu"
+                            sounds.play_bgm("hub")
+                            held_keys.clear()
+                        else:
+                            enter_hub()
                     elif screen == "hub":
                         sounds.play("ui_move")
                         selected_menu_item = 0
@@ -3256,9 +3307,16 @@ def main() -> None:
                     SDLK_RETURN, SDLK_KP_ENTER, SDLK_SPACE
                 ):
                     advance_story()
+                elif screen == "ending" and event.key in (
+                    SDLK_RETURN, SDLK_KP_ENTER, SDLK_SPACE
+                ):
+                    advance_ending()
                 elif screen in ("clear", "mirror_clear", "clock_clear") and event.key in (SDLK_RETURN, SDLK_KP_ENTER):
                     sounds.play("ui_confirm")
-                    enter_hub()
+                    if len(cleared_rooms) >= len(MEMORY_ENTRIES):
+                        enter_hub("\"모든 기억 보석이 빛나고 있어! 중앙 시계 앞으로 가서 최종 엔딩을 확인하자!\"")
+                    else:
+                        enter_hub()
                 elif screen == "hub" and event.key in (SDLK_RETURN, SDLK_KP_ENTER):
                     target = hub_interaction_target(hub_x, hub_y)
                     if target == "cellar":
@@ -3298,14 +3356,16 @@ def main() -> None:
                             hub_whisper = "\"거울 속 내 얼굴이 흐릿하다... 등에 멘 시계 가방의 초침만 또렷이 비친다.\""
                         hub_whisper_until = hub_elapsed + 4.5
                     elif target == "clock_center":
-                        sounds.play("ui_move")
-                        if len(cleared_rooms) == 0:
-                            hub_whisper = "\"기억 시계의 보석 칸이 모두 비어 있다. 세 방의 기억을 되찾아야 한다.\""
-                        elif len(cleared_rooms) < len(MEMORY_ENTRIES):
-                            hub_whisper = f"\"기억 보석 {len(cleared_rooms)}/{len(MEMORY_ENTRIES)}개가 밝혀졌다. 남은 방의 기억을 더 찾아보자.\""
+                        if len(cleared_rooms) >= len(MEMORY_ENTRIES):
+                            sounds.play("stage_clear")
+                            start_ending()
                         else:
-                            hub_whisper = "\"모든 기억 보석이 빛나고 있다! 중앙 시계가 나를 부르는 것 같다.\""
-                        hub_whisper_until = hub_elapsed + 4.5
+                            sounds.play("ui_move")
+                            if len(cleared_rooms) == 0:
+                                hub_whisper = "\"기억 시계의 보석 칸이 모두 비어 있다. 세 방의 기억을 되찾아야 한다.\""
+                            else:
+                                hub_whisper = f"\"기억 보석 {len(cleared_rooms)}/{len(MEMORY_ENTRIES)}개가 밝혀졌다. 남은 방의 기억을 더 찾아보자.\""
+                            hub_whisper_until = hub_elapsed + 4.5
                 elif screen == "game" and event.key == SDLK_SPACE:
                     if run.activate_time_stop():
                         handle_run_events()
@@ -3449,6 +3509,12 @@ def main() -> None:
             elif (
                 event.type == SDL_MOUSEBUTTONDOWN
                 and event.button == SDL_BUTTON_LEFT
+                and screen == "ending"
+            ):
+                advance_ending()
+            elif (
+                event.type == SDL_MOUSEBUTTONDOWN
+                and event.button == SDL_BUTTON_LEFT
                 and screen in ("menu", "settings", "pause")
             ):
                 mouse_x, mouse_y = mouse_event_to_canvas_position(event.x, event.y)
@@ -3503,6 +3569,10 @@ def main() -> None:
                         screen = "pause" if pause_menu_open else "menu"
             elif event.type == SDL_KEYUP and event.key in KEY_DIRECTIONS:
                 held_keys.discard(event.key)
+
+        if screen == "ending":
+            if ending.update(delta_time):
+                sounds.play("story_tick")
 
         if screen == "story":
             story_scene_elapsed += delta_time
@@ -3684,6 +3754,11 @@ def main() -> None:
             draw_story(
                 menu_font, hint_font, sprite,
                 story_scene, story_scene_elapsed, story_total_elapsed, story_reveal_all,
+            )
+        elif screen == "ending":
+            ending.draw(
+                title_font, heading_font, menu_font, hint_font, draw_centered_text,
+                len(cleared_rooms), best_cellar_score, best_mirror_moves,
             )
         elif screen in ("hub", "diary"):
             draw_hub(
